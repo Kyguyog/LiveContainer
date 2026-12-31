@@ -50,6 +50,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
     private var darkIcon = false
     private var strictHiding = false
     private var lastApps: [LCAppModel] = []
+    private var lastFolders: [LCAppFolder] = []
     private var lastHiddenApps: [LCAppModel] = []
     private var unlocked = false
     private var query = ""
@@ -129,7 +130,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
     func update(columns: Int, darkIcon: Bool, strictHiding: Bool) {
         let changed = self.columns != columns || self.darkIcon != darkIcon
             || self.strictHiding != strictHiding || sharedModel.apps != lastApps
-            || sharedModel.hiddenApps != lastHiddenApps || sharedModel.isHiddenAppUnlocked != unlocked
+            || sharedModel.hiddenApps != lastHiddenApps || sharedModel.isHiddenAppUnlocked != unlocked || LCAppFolders.all != lastFolders
         self.columns = columns
         self.darkIcon = darkIcon
         self.strictHiding = strictHiding
@@ -161,6 +162,13 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
         }
 
         let visible = results(lastApps, hidden: false)
+        let folders = LCAppFolders.all
+        lastFolders = folders
+        let folderIDs = Set(folders.flatMap(\.appIDs))
+        let unfiled = visible.filter { !folderIDs.contains($0.gridIdentifier) }
+        let folderGroups = folders.map { folder in
+            (folder.name, visible.filter { folder.appIDs.contains($0.gridIdentifier) })
+        }
         // Never let a search or the total count reveal a locked app.
         let showHidden = strictHiding ? unlocked : !lastHiddenApps.isEmpty
         let hidden = unlocked ? results(lastHiddenApps, hidden: true) : []
@@ -177,7 +185,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
         if sharedModel.multiLCStatus == 2 {
             footer.append("lc.appList.manageInPrimaryTip".loc)
         }
-        grid.display(visible, hidden: showHidden ? hidden : nil,
+        grid.display(unfiled, folders: folderGroups, hidden: showHidden ? hidden : nil,
                      skeletonCount: showHidden && !unlocked ? lastHiddenApps.count : 0,
                      footer: footer.joined(separator: "\n\n"),
                      darkIcon: darkIcon, columns: columns, animateChanges: animateChanges)
@@ -224,6 +232,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
         link.accessibilityLabel = "lc.appList.openLink".loc
         var right = [link]
         if sharedModel.canEditAppGrid {
+            right.insert(UIBarButtonItem(image: UIImage(systemName: "folder.badge.plus"), menu: folderManagementMenu()), at: 0)
             let edit = UIBarButtonItem(image: UIImage(systemName: "square.grid.2x2"), primaryAction: editLayoutAction())
             edit.accessibilityLabel = "lc.appList.editLayout".loc
             edit.isEnabled = canEditLayout && (!lastApps.isEmpty || (unlocked && !lastHiddenApps.isEmpty))
@@ -259,6 +268,54 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
             imageView.heightAnchor.constraint(equalToConstant: side)
         ])
         return UIBarButtonItem(customView: button)
+    }
+
+    func saveVisibleOrder(_ identifiers: [String]) {
+        sharedModel.gridOrder(hidden: false).save(identifiers)
+    }
+
+    private func folderManagementMenu() -> UIMenu {
+        var actions: [UIMenuElement] = [UIAction(title: String(localized: "New Folder"), image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+            self?.promptForFolderName()
+        }]
+        for folder in LCAppFolders.all {
+            actions.append(UIAction(title: String(localized: "Rename \(folder.name)"), image: UIImage(systemName: "pencil")) { [weak self] _ in
+                self?.promptForFolderName(folder)
+            })
+            actions.append(UIAction(title: String(localized: "Delete \(folder.name)"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                var folders = LCAppFolders.all
+                folders.removeAll { $0.id == folder.id }
+                LCAppFolders.save(folders)
+                self?.refresh()
+            })
+        }
+        return UIMenu(title: String(localized: "Folders"), children: actions)
+    }
+
+    private func promptForFolderName(_ folder: LCAppFolder? = nil) {
+        let alert = UIAlertController(title: String(localized: folder == nil ? "New Folder" : "Rename Folder"), message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = folder?.name
+            field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
+            guard let self, let name = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return }
+            var folders = LCAppFolders.all
+            if let folder, let index = folders.firstIndex(where: { $0.id == folder.id }) {
+                folders[index].name = name
+            } else {
+                folders.append(LCAppFolder(name: name))
+            }
+            LCAppFolders.save(folders)
+            self.refresh()
+        })
+        promptPresenter.present(alert, animated: true)
+    }
+
+    func assign(_ model: LCAppModel, to folder: LCAppFolder?) {
+        LCAppFolders.assign(model.gridIdentifier, to: folder?.id)
+        refresh()
     }
 
     func editLayoutAction() -> UIAction {

@@ -6,6 +6,8 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     weak var controller: LCAppListViewController?
     // A locked icon occupies a slot without exposing its model.
     private var groups: [[LCAppModel?]] = [[]]
+    private var sectionTitles: [String?] = [nil]
+    private var hasHiddenSection = false
     private var footer = ""
     private var columns = LCAppGridLayout.defaultColumns
     private var darkIcon = false
@@ -47,14 +49,22 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         collection.addGestureRecognizer(tap)
     }
 
-    func display(_ apps: [LCAppModel], hidden: [LCAppModel]?, skeletonCount: Int, footer: String,
+    func display(_ apps: [LCAppModel], folders: [(String, [LCAppModel])], hidden: [LCAppModel]?, skeletonCount: Int, footer: String,
                  darkIcon: Bool, columns: Int, animateChanges: Bool) {
         var next: [[LCAppModel?]] = [apps]
+        var titles: [String?] = [nil]
+        for (name, folderApps) in folders where !folderApps.isEmpty {
+            next.append(folderApps)
+            titles.append(name)
+        }
         if let hidden {
             next.append(skeletonCount > 0 ? Array(repeating: nil, count: skeletonCount) : hidden)
+            titles.append("lc.appList.hiddenApps".loc)
         }
+        sectionTitles = titles
+        hasHiddenSection = hidden != nil
         let animate = animateChanges && collection.window != nil && !UIAccessibility.isReduceMotionEnabled
-            && self.columns == columns && self.darkIcon == darkIcon && groups != next
+            && self.columns == columns && self.darkIcon == darkIcon && groups.count == next.count && groups != next
         self.columns = columns
         self.darkIcon = darkIcon
         self.footer = footer
@@ -99,7 +109,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         let section = NSCollectionLayoutSection(group: row)
         let inset = LCAppGridLayout.horizontalInset
         section.contentInsets = .init(top: 4, leading: inset, bottom: 0, trailing: inset)
-        if index == 1 {
+        if sectionTitles.indices.contains(index), sectionTitles[index] != nil {
             section.boundarySupplementaryItems = [NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(48)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)]
@@ -125,7 +135,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
                         at indexPath: IndexPath) -> UICollectionReusableView {
         let view = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! LCAppGridLabel
         if kind == UICollectionView.elementKindSectionHeader {
-            view.configure("lc.appList.hiddenApps".loc, header: true)
+            view.configure(sectionTitles.indices.contains(indexPath.section) ? (sectionTitles[indexPath.section] ?? "") : "", header: true)
         } else {
             view.configure(footer, header: false)
             view.onTripleTap = { [weak self] in self?.controller?.unlockHiddenApps() }
@@ -252,7 +262,11 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
                 groups[section].insert(app, at: target)
                 collectionView.moveItem(at: source, to: destination)
             }
-            controller?.sharedModel.gridOrder(hidden: section == 1).save(groups[section].compactMap { $0?.gridIdentifier })
+            if hasHiddenSection && section == groups.count - 1 {
+                controller?.sharedModel.gridOrder(hidden: true).save(groups[section].compactMap { $0?.gridIdentifier })
+            } else {
+                controller?.saveVisibleOrder(groups.enumerated().filter { !(hasHiddenSection && $0.offset == groups.count - 1) }.flatMap { $0.element.compactMap { $0?.gridIdentifier } })
+            }
         }
         coordinator.drop(item.dragItem, toItemAt: destination)
     }

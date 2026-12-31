@@ -35,6 +35,18 @@ extension LCAppListViewController: UIDocumentPickerDelegate, UIAdaptivePresentat
         }
 
         var sectionChildren: [UIMenuElement] = []
+        if sharedModel.canEditAppGrid {
+            let currentFolderID = LCAppFolders.folderID(for: model.gridIdentifier)
+            var folderActions: [UIAction] = LCAppFolders.all.map { folder in
+                UIAction(title: folder.name, state: folder.id == currentFolderID ? .on : .off) { [weak self] _ in
+                    self?.assign(model, to: folder)
+                }
+            }
+            folderActions.append(UIAction(title: String(localized: "No Folder"), state: currentFolderID == nil ? .on : .off) { [weak self] _ in
+                self?.assign(model, to: nil)
+            })
+            sectionChildren.append(UIMenu(title: String(localized: "Move to Folder"), image: UIImage(systemName: "folder"), children: folderActions))
+        }
         if !model.uiIsShared, model.uiSelectedContainer != nil {
             sectionChildren.append(UIAction(
                 title: "lc.appBanner.openDataFolder".loc,
